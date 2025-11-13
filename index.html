@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+    <title>CSV Explorer</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        background: #0f172a;
+        color: #e2e8f0;
+      }
+
+      body {
+        margin: 0;
+        padding: 32px;
+        background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+      }
+
+      h1 {
+        margin-top: 0;
+        font-size: 2rem;
+        text-align: center;
+      }
+
+      .card {
+        background: rgba(15, 23, 42, 0.8);
+        border-radius: 16px;
+        padding: 24px;
+        margin-bottom: 24px;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35);
+        backdrop-filter: blur(12px);
+      }
+
+      label {
+        font-weight: 600;
+      }
+
+      input,
+      select {
+        font: inherit;
+        padding: 8px 12px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.4);
+        background: rgba(15, 23, 42, 0.6);
+        color: inherit;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 12px;
+      }
+
+      th,
+      td {
+        padding: 8px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+      }
+
+      th {
+        text-align: left;
+      }
+
+      .metrics {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      }
+
+      .metric-tile {
+        border-radius: 12px;
+        padding: 16px;
+        background: rgba(30, 41, 59, 0.8);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .metric-label {
+        font-size: 0.9rem;
+        color: rgba(148, 163, 184, 0.9);
+      }
+
+      .metric-value {
+        font-size: 1.5rem;
+        font-weight: 600;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+
+      .controls > div {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      #preview-table {
+        max-height: 360px;
+        overflow: auto;
+      }
+
+      #column-types ul {
+        padding-left: 18px;
+      }
+
+      #error-box {
+        background: rgba(220, 38, 38, 0.15);
+        border: 1px solid rgba(248, 113, 113, 0.4);
+        color: #fecaca;
+        border-radius: 8px;
+        padding: 12px 16px;
+        display: none;
+      }
+
+      @media (max-width: 700px) {
+        body {
+          padding: 16px;
+        }
+
+        .controls {
+          flex-direction: column;
+          align-items: stretch;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CSV Explorer</h1>
+
+    <div class="card">
+      <label for="file-input">Upload a CSV file</label>
+      <input id="file-input" type="file" accept=".csv,text/csv" />
+      <p id="file-summary"></p>
+      <div id="error-box"></div>
+    </div>
+
+    <div id="content" style="display: none">
+      <div class="card">
+        <h2>Dataset Overview</h2>
+        <div class="metrics">
+          <div class="metric-tile">
+            <span class="metric-label">Rows</span>
+            <span class="metric-value" id="rows-count">0</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">Columns</span>
+            <span class="metric-value" id="cols-count">0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Column Types</h2>
+        <div id="column-types"></div>
+      </div>
+
+      <div class="card">
+        <h2>Preview (first 50 rows)</h2>
+        <div id="preview-table"></div>
+      </div>
+
+      <div class="card" id="summary-card" style="display: none">
+        <h2>Summary Statistics</h2>
+        <div id="summary-table"></div>
+      </div>
+
+      <div class="card" id="chart-card" style="display: none">
+        <h2>Chart Builder</h2>
+        <div class="controls">
+          <div>
+            <label for="x-axis-select">X-axis</label>
+            <select id="x-axis-select"></select>
+          </div>
+          <div>
+            <label for="y-axis-select">Y-axis</label>
+            <select id="y-axis-select"></select>
+          </div>
+          <div>
+            <label for="chart-type-select">Chart Type</label>
+            <select id="chart-type-select">
+              <option value="line">Line</option>
+              <option value="area">Area</option>
+              <option value="bar">Bar</option>
+            </select>
+          </div>
+        </div>
+        <canvas id="chart-canvas" height="320"></canvas>
+      </div>
+    </div>
+
+    <script>
+      const fileInput = document.getElementById("file-input");
+      const fileSummary = document.getElementById("file-summary");
+      const errorBox = document.getElementById("error-box");
+      const content = document.getElementById("content");
+      const rowsCount = document.getElementById("rows-count");
+      const colsCount = document.getElementById("cols-count");
+      const columnTypes = document.getElementById("column-types");
+      const previewTable = document.getElementById("preview-table");
+      const summaryCard = document.getElementById("summary-card");
+      const summaryTable = document.getElementById("summary-table");
+      const chartCard = document.getElementById("chart-card");
+      const xAxisSelect = document.getElementById("x-axis-select");
+      const yAxisSelect = document.getElementById("y-axis-select");
+      const chartTypeSelect = document.getElementById("chart-type-select");
+      const chartCanvas = document.getElementById("chart-canvas");
+      let parsedData = [];
+      let headers = [];
+      let numericColumns = [];
+      let datetimeColumns = [];
+      let chart;
+
+      const formatter = new Intl.NumberFormat();
+
+      const resetUI = () => {
+        content.style.display = "none";
+        fileSummary.textContent = "";
+        errorBox.style.display = "none";
+        previewTable.innerHTML = "";
+        summaryTable.innerHTML = "";
+        columnTypes.innerHTML = "";
+        chartCard.style.display = "none";
+        summaryCard.style.display = "none";
+        if (chart) {
+          chart.destroy();
+          chart = undefined;
+        }
+      };
+
+      fileInput.addEventListener("change", (event) => {
+        const file = event.target.files?.[0];
+        resetUI();
+        if (!file) return;
+        if (!file.name.toLowerCase().endsWith(".csv")) {
+          errorBox.textContent = "Please choose a CSV file.";
+          errorBox.style.display = "block";
+          return;
+        }
+
+        Papa.parse(file, {
+          header: true,
+          skipEmptyLines: true,
+          dynamicTyping: false,
+          complete: (results) => {
+            headers = results.meta.fields || [];
+            parsedData = results.data;
+            if (!headers.length || !parsedData.length) {
+              errorBox.textContent = "No data rows detected in this file.";
+              errorBox.style.display = "block";
+              return;
+            }
+            renderDashboard(file);
+          },
+          error: (error) => {
+            errorBox.textContent = `Something went wrong while reading the file: ${error}`;
+            errorBox.style.display = "block";
+          },
+        });
+      });
+
+      function renderDashboard(file) {
+        fileSummary.textContent = `Loaded ${file.name} with ${formatter.format(
+          parsedData.length
+        )} rows and ${formatter.format(headers.length)} columns.`;
+        rowsCount.textContent = formatter.format(parsedData.length);
+        colsCount.textContent = formatter.format(headers.length);
+
+        detectColumnTypes();
+        renderColumnTypes();
+        renderPreview();
+        renderSummary();
+        setupChartBuilder();
+        content.style.display = "block";
+      }
+
+      function detectColumnTypes() {
+        numericColumns = [];
+        datetimeColumns = [];
+        headers.forEach((header) => {
+          const values = parsedData
+            .map((row) => row[header])
+            .filter((value) => value !== null && value !== undefined && value !== "");
+          if (!values.length) return;
+
+          const numericValues = values
+            .map((value) => {
+              const num = Number(value);
+              return Number.isFinite(num) ? num : null;
+            })
+            .filter((value) => value !== null);
+          if (numericValues.length === values.length) {
+            numericColumns.push(header);
+          }
+
+          const looksLikeDate =
+            header.toLowerCase().includes("date") ||
+            values.every((value) => !Number.isNaN(Date.parse(value)));
+          if (looksLikeDate) {
+            datetimeColumns.push(header);
+          }
+        });
+      }
+
+      function renderColumnTypes() {
+        const list = document.createElement("ul");
+        headers.forEach((header) => {
+          let role = "text";
+          if (numericColumns.includes(header)) role = "numeric";
+          if (datetimeColumns.includes(header)) role = "datetime";
+          const item = document.createElement("li");
+          item.textContent = `${header} – ${role}`;
+          list.appendChild(item);
+        });
+        columnTypes.innerHTML = "";
+        columnTypes.appendChild(list);
+      }
+
+      function renderPreview() {
+        const previewData = parsedData.slice(0, 50);
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        headers.forEach((header) => {
+          const th = document.createElement("th");
+          th.textContent = header;
+          headerRow.appendChild(th);
+        });
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+        const tbody = document.createElement("tbody");
+        previewData.forEach((row) => {
+          const tr = document.createElement("tr");
+          headers.forEach((header) => {
+            const td = document.createElement("td");
+            const value = row[header];
+            td.textContent = value === undefined ? "" : value;
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        previewTable.innerHTML = "";
+        previewTable.appendChild(table);
+      }
+
+      function renderSummary() {
+        if (!numericColumns.length) {
+          summaryCard.style.display = "none";
+          return;
+        }
+
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        ["Column", "Count", "Mean", "Std", "Min", "Q1", "Median", "Q3", "Max"].forEach((text) => {
+          const th = document.createElement("th");
+          th.textContent = text;
+          headerRow.appendChild(th);
+        });
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        numericColumns.forEach((column) => {
+          const values = parsedData
+            .map((row) => Number(row[column]))
+            .filter((value) => Number.isFinite(value));
+          if (!values.length) return;
+
+          const sorted = [...values].sort((a, b) => a - b);
+          const count = values.length;
+          const mean = values.reduce((acc, v) => acc + v, 0) / count;
+          const variance =
+            values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (count > 1 ? count - 1 : 1);
+          const std = Math.sqrt(variance);
+
+          const median = quantile(sorted, 0.5);
+          const q1 = quantile(sorted, 0.25);
+          const q3 = quantile(sorted, 0.75);
+          const rowElem = document.createElement("tr");
+          [
+            column,
+            count,
+            mean,
+            std,
+            sorted[0],
+            q1,
+            median,
+            q3,
+            sorted[sorted.length - 1],
+          ].forEach((value, index) => {
+            const td = document.createElement("td");
+            td.textContent =
+              index === 0
+                ? value
+                : Number.isFinite(value)
+                ? Number(value.toFixed(3)).toString()
+                : "";
+            rowElem.appendChild(td);
+          });
+          tbody.appendChild(rowElem);
+        });
+        table.appendChild(tbody);
+        summaryTable.innerHTML = "";
+        summaryTable.appendChild(table);
+        summaryCard.style.display = "block";
+      }
+
+      function quantile(sortedValues, q) {
+        if (!sortedValues.length) return NaN;
+        const pos = (sortedValues.length - 1) * q;
+        const base = Math.floor(pos);
+        const rest = pos - base;
+        if (sortedValues[base + 1] !== undefined) {
+          return sortedValues[base] + rest * (sortedValues[base + 1] - sortedValues[base]);
+        }
+        return sortedValues[base];
+      }
+
+      function setupChartBuilder() {
+        if (!numericColumns.length) {
+          chartCard.style.display = "none";
+          return;
+        }
+
+        const xOptions = ["(index)", ...datetimeColumns, ...numericColumns.filter((col) => !datetimeColumns.includes(col))];
+        xAxisSelect.innerHTML = "";
+        xOptions.forEach((col) => {
+          const option = document.createElement("option");
+          option.value = col;
+          option.textContent = col;
+          xAxisSelect.appendChild(option);
+        });
+
+        yAxisSelect.innerHTML = "";
+        numericColumns.forEach((col) => {
+          const option = document.createElement("option");
+          option.value = col;
+          option.textContent = col;
+          yAxisSelect.appendChild(option);
+        });
+
+        chartTypeSelect.value = "line";
+        if (datetimeColumns.length) {
+          xAxisSelect.value = datetimeColumns[0];
+        }
+        yAxisSelect.value = numericColumns[0];
+        chartCard.style.display = "block";
+        drawChart();
+      }
+
+      [xAxisSelect, yAxisSelect, chartTypeSelect].forEach((select) =>
+        select.addEventListener("change", drawChart)
+      );
+
+      function drawChart() {
+        const xKey = xAxisSelect.value;
+        const yKey = yAxisSelect.value;
+        if (!yKey || !parsedData.length) return;
+
+        const labels = parsedData.map((row, index) => {
+          if (xKey === "(index)") return index + 1;
+          const value = row[xKey];
+          if (datetimeColumns.includes(xKey)) {
+            const date = new Date(value);
+            return Number.isNaN(date.getTime()) ? value : date.toISOString().split("T")[0];
+          }
+          return value;
+        });
+
+        const values = parsedData.map((row) => {
+          const num = Number(row[yKey]);
+          return Number.isFinite(num) ? num : null;
+        });
+
+        if (chart) {
+          chart.destroy();
+        }
+
+        const ctx = chartCanvas.getContext("2d");
+        const chartType = chartTypeSelect.value === "area" ? "line" : chartTypeSelect.value;
+        chart = new Chart(ctx, {
+          type: chartType,
+          data: {
+            labels,
+            datasets: [
+              {
+                label: yKey,
+                data: values,
+                fill: chartTypeSelect.value === "area",
+                borderColor: "#38bdf8",
+                backgroundColor:
+                  chartTypeSelect.value === "bar"
+                    ? "rgba(56, 189, 248, 0.7)"
+                    : "rgba(56, 189, 248, 0.35)",
+                tension: 0.25,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: {
+                grid: {
+                  color: "rgba(148, 163, 184, 0.2)",
+                },
+              },
+              y: {
+                grid: {
+                  color: "rgba(148, 163, 184, 0.2)",
+                },
+              },
+            },
+            plugins: {
+              legend: {
+                labels: {
+                  color: "#e2e8f0",
+                },
+              },
+            },
+          },
+        });
+      }
+    </script>
+  </body>
+</html>
+
+
